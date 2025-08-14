@@ -2,15 +2,15 @@
 import { Router } from "express";
 import BookController from "./book.controller";
 import BookService from "./book.service";
-import { prisma } from "../../shared/database";
 import { validateSchema } from "../../shared/middlewares/validation";
 import {
   createBookSchema,
   updateBookSchema,
 } from "../../shared/validators/book.validator";
+import { bookService } from "../../shared/container";
 
 const router = Router();
-const service = new BookService(prisma);
+const service = bookService as BookService;
 const controller = new BookController(service);
 
 router.post(

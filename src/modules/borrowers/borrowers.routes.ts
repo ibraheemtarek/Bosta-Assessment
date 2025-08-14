@@ -2,15 +2,15 @@
 import Router from "express";
 import BorrowerController from "./borrowers.controller";
 import BorrowerService from "./borrowers.service";
-import { prisma } from "../../shared/database";
 import { validateSchema } from "../../shared/middlewares/validation";
 import {
   createBorrowerSchema,
   updateBorrowerSchema,
 } from "../../shared/validators/borrowers.validator";
+import { borrowerService } from "../../shared/container";
 
 const router = Router();
-const service = new BorrowerService(prisma);
+const service = borrowerService as BorrowerService;
 const controller = new BorrowerController(service);
 
 router.post(

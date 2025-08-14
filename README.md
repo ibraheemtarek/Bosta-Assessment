@@ -199,8 +199,8 @@ Authorization: Bearer <your-jwt-token>
 
 ### Borrowing
 
-- `POST /borrowing/borrow` - Checkout a book
-- `POST /borrowing/return` - Return a book
+- `POST /borrowing/borrow` - Checkout a book (body: `{ bookId, borrowerId, days? }`)
+- `POST /borrowing/return` - Return a book (body: `{ loanId }`)
 - `GET /borrowing/borrower/:id` - Get borrower's active loans
 - `GET /borrowing/borrower/:id/status` - Get borrower status
 - `GET /borrowing/overdue` - List overdue loans

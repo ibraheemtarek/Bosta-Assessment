@@ -1,5 +1,10 @@
 // Analytics service for library management system
 import { PrismaClient } from "@prisma/client";
+import {
+  BookRepository,
+  BorrowerRepository,
+  LoanRepository,
+} from "../../repositories";
 import * as XLSX from "xlsx";
 import {
   LibraryOverview,
@@ -13,7 +18,14 @@ import {
 } from "./analytics.types";
 
 export default class AnalyticsService {
-  constructor(private prisma: PrismaClient) {}
+  private books: BookRepository;
+  private borrowers: BorrowerRepository;
+  private loans: LoanRepository;
+  constructor(private prisma: PrismaClient) {
+    this.books = new BookRepository();
+    this.borrowers = new BorrowerRepository();
+    this.loans = new LoanRepository();
+  }
 
   // Get overall library statistics
   async getLibraryOverview(): Promise<LibraryOverview> {
@@ -26,13 +38,13 @@ export default class AnalyticsService {
       totalLoans,
       returnedLoans,
     ] = await Promise.all([
-      this.prisma.book.count(),
-      this.prisma.book.count({ where: { availableQuantity: { gt: 0 } } }),
-      this.prisma.borrower.count(),
-      this.prisma.loan.count({ where: { returnDate: null } }),
-      this.prisma.loan.count({ where: { isOverdue: true } }),
-      this.prisma.loan.count(),
-      this.prisma.loan.count({ where: { returnDate: { not: null } } }),
+      this.books.count(),
+      this.books.countAvailable(),
+      this.borrowers.count(),
+      this.loans.count({ returnDate: null }),
+      this.loans.count({ isOverdue: true }),
+      this.loans.count(),
+      this.loans.count({ returnDate: { not: null } }),
     ]);
 
     const returnRate = totalLoans > 0 ? returnedLoans / totalLoans : 0;
@@ -50,17 +62,7 @@ export default class AnalyticsService {
   // Get book performance analytics
   async getBookPerformance(): Promise<BookPerformance> {
     // Get books with loan counts
-    const booksWithLoans = await this.prisma.book.findMany({
-      select: {
-        id: true,
-        title: true,
-        author: true,
-        _count: {
-          select: { loans: true },
-        },
-      },
-      orderBy: { loans: { _count: "desc" } },
-    });
+    const booksWithLoans = await this.books.findWithLoanCountsOrderedDesc();
 
     const mostBorrowed = booksWithLoans.slice(0, 5).map((book) => ({
       id: book.id,
@@ -98,37 +100,9 @@ export default class AnalyticsService {
   async getBorrowerInsights(): Promise<BorrowerInsights> {
     const [totalBorrowers, borrowersWithLoans, overdueBorrowers] =
       await Promise.all([
-        this.prisma.borrower.count(),
-        this.prisma.borrower.findMany({
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            loans: {
-              select: {
-                id: true,
-                returnDate: true,
-                isOverdue: true,
-              },
-            },
-          },
-        }),
-        this.prisma.borrower.findMany({
-          where: {
-            loans: {
-              some: { isOverdue: true },
-            },
-          },
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            loans: {
-              where: { isOverdue: true },
-              select: { id: true },
-            },
-          },
-        }),
+        this.borrowers.count(),
+        this.borrowers.findManyWithLoansBasic(),
+        this.borrowers.findOverdueBorrowersBasic(),
       ]);
 
     // Calculate active vs inactive borrowers
@@ -178,17 +152,11 @@ export default class AnalyticsService {
       overdueLoans,
       loanDurations,
     ] = await Promise.all([
-      this.prisma.loan.count(),
-      this.prisma.loan.count({ where: { returnDate: null } }),
-      this.prisma.loan.count({ where: { returnDate: { not: null } } }),
-      this.prisma.loan.count({ where: { isOverdue: true } }),
-      this.prisma.loan.findMany({
-        where: { returnDate: { not: null } },
-        select: {
-          borrowDate: true,
-          returnDate: true,
-        },
-      }),
+      this.loans.count(),
+      this.loans.count({ returnDate: null }),
+      this.loans.count({ returnDate: { not: null } }),
+      this.loans.count({ isOverdue: true }),
+      this.loans.findReturnedDurations(),
     ]);
 
     // Calculate average loan duration
@@ -234,14 +202,7 @@ export default class AnalyticsService {
       };
     }
 
-    const overdueLoans = await this.prisma.loan.findMany({
-      where: whereClause,
-      include: {
-        book: { select: { title: true, author: true } },
-        borrower: { select: { name: true, email: true } },
-      },
-      orderBy: { borrowDate: "desc" },
-    });
+    const overdueLoans = await this.loans.listWithBookAndBorrower(whereClause);
 
     return overdueLoans.map((loan) => {
       const borrowDate = new Date(loan.borrowDate);
@@ -279,14 +240,7 @@ export default class AnalyticsService {
       };
     }
 
-    const loans = await this.prisma.loan.findMany({
-      where: whereClause,
-      include: {
-        book: { select: { title: true, author: true } },
-        borrower: { select: { name: true, email: true } },
-      },
-      orderBy: { borrowDate: "desc" },
-    });
+    const loans = await this.loans.listWithBookAndBorrower(whereClause);
 
     return loans.map((loan) => {
       const borrowDate = new Date(loan.borrowDate);

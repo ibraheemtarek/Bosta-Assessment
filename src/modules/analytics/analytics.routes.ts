@@ -2,12 +2,11 @@
 import { Router } from "express";
 import AnalyticsController from "./analytics.controller";
 import AnalyticsService from "./analytics.service";
-import { prisma } from "../../shared/database";
 
 const router = Router();
 
 // Initialize analytics service and controller
-const analyticsService = new AnalyticsService(prisma);
+import { analyticsService } from "../../shared/container";
 const analyticsController = new AnalyticsController(analyticsService);
 
 // Analytics endpoints

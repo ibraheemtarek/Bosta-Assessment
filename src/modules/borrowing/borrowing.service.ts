@@ -1,18 +1,29 @@
-// Business logic for borrowing/returning books and listing loans using Prisma.
+// Business logic for borrowing/returning books and listing loans using repositories.
 import { addDays, isAfter, startOfDay } from "date-fns";
-import { PrismaClient } from "@prisma/client";
+import {
+  BookRepository,
+  BorrowerRepository,
+  LoanRepository,
+} from "../../repositories";
+import { prisma } from "../../shared/database";
 
 export default class BorrowingService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private books: BookRepository = new BookRepository(),
+    private borrowers: BorrowerRepository = new BorrowerRepository(),
+    private loans: LoanRepository = new LoanRepository()
+  ) {}
 
   async borrowBook(bookId: number, borrowerId: number, days: number = 14) {
     // Use transaction to ensure data consistency
-    return await this.prisma.$transaction(async (tx) => {
+    return await prisma.$transaction(async (tx) => {
+      // Bind repos to transaction delegates
+      const books = new BookRepository((tx as any).book);
+      const borrowers = new BorrowerRepository((tx as any).borrower);
+      const loans = new LoanRepository((tx as any).loan);
+
       // Check if book exists and is available
-      const book = await tx.book.findUnique({
-        where: { id: bookId },
-        select: { id: true, title: true, availableQuantity: true },
-      });
+      const book = await books.findById(bookId);
 
       if (!book) {
         throw new Error("Book not found");
@@ -23,19 +34,14 @@ export default class BorrowingService {
       }
 
       // Check borrower limits
-      const borrower = await tx.borrower.findUnique({
-        where: { id: borrowerId },
-        select: { id: true, name: true, maxBooks: true },
-      });
+      const borrower = await borrowers.findById(borrowerId);
 
       if (!borrower) {
         throw new Error("Borrower not found");
       }
 
       // Count current active loans for this borrower
-      const currentLoans = await tx.loan.count({
-        where: { borrowerId, returnDate: null },
-      });
+      const currentLoans = await loans.countActiveByBorrower(borrowerId);
 
       if (currentLoans >= borrower.maxBooks) {
         throw new Error(
@@ -44,26 +50,17 @@ export default class BorrowingService {
       }
 
       // Check if borrower already has this book
-      const existingLoan = await tx.loan.findFirst({
-        where: {
-          bookId,
-          borrowerId,
-          returnDate: null,
-        },
-      });
+      const existingLoan = await loans.findActiveByBorrowerAndBook(
+        borrowerId,
+        bookId
+      );
 
       if (existingLoan) {
         throw new Error("Borrower already has this book");
       }
 
       // Check for overdue books - prevent borrowing if borrower has overdue books
-      const overdueLoans = await tx.loan.findFirst({
-        where: {
-          borrowerId,
-          returnDate: null,
-          dueDate: { lt: new Date() },
-        },
-      });
+      const overdueLoans = await loans.hasAnyOverdueActiveLoan(borrowerId);
 
       if (overdueLoans) {
         throw new Error("Cannot borrow new books while having overdue books");
@@ -71,19 +68,16 @@ export default class BorrowingService {
 
       // Create the loan
       const dueDate = addDays(startOfDay(new Date()), days);
-      const loan = await tx.loan.create({
-        data: {
-          bookId,
-          borrowerId,
-          dueDate,
-          isOverdue: false,
-        },
+      const loan = await loans.create({
+        bookId,
+        borrowerId,
+        dueDate,
+        isOverdue: false,
       });
 
       // Update book availability
-      await tx.book.update({
-        where: { id: bookId },
-        data: { availableQuantity: book.availableQuantity - 1 },
+      await books.update(bookId, {
+        availableQuantity: (book.availableQuantity as number) - 1,
       });
 
       return loan;
@@ -91,11 +85,10 @@ export default class BorrowingService {
   }
 
   async returnBook(loanId: number) {
-    return await this.prisma.$transaction(async (tx) => {
-      const loan = await tx.loan.findUnique({
-        where: { id: loanId },
-        include: { book: true },
-      });
+    return await prisma.$transaction(async (tx) => {
+      const loans = new LoanRepository((tx as any).loan);
+      const books = new BookRepository((tx as any).book);
+      const loan = await loans.findByIdIncludeBook(loanId);
 
       if (!loan) {
         throw new Error("Loan not found");
@@ -106,18 +99,14 @@ export default class BorrowingService {
       }
 
       // Update loan with return date
-      const updatedLoan = await tx.loan.update({
-        where: { id: loanId },
-        data: {
-          returnDate: new Date(),
-          isOverdue: false,
-        },
+      const updatedLoan = await loans.update(loanId, {
+        returnDate: new Date(),
+        isOverdue: false,
       });
 
       // Update book availability
-      await tx.book.update({
-        where: { id: loan.bookId },
-        data: { availableQuantity: loan.book.availableQuantity + 1 },
+      await books.update(loan.bookId, {
+        availableQuantity: loan.book.availableQuantity + 1,
       });
 
       return updatedLoan;
@@ -125,73 +114,15 @@ export default class BorrowingService {
   }
 
   async listBorrowerLoans(borrowerId: number) {
-    const loans = await this.prisma.loan.findMany({
-      where: { borrowerId, returnDate: null },
-      include: {
-        book: {
-          select: {
-            id: true,
-            title: true,
-            author: true,
-            isbn: true,
-          },
-        },
-      },
-      orderBy: { dueDate: "asc" },
-    });
-
-    return loans;
+    return this.loans.listActiveByBorrower(borrowerId);
   }
 
   async listOverdueLoans() {
-    const loans = await this.prisma.loan.findMany({
-      where: {
-        returnDate: null,
-        dueDate: { lt: new Date() },
-      },
-      include: {
-        book: {
-          select: {
-            id: true,
-            title: true,
-            author: true,
-          },
-        },
-        borrower: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
-      },
-      orderBy: { dueDate: "asc" },
-    });
-
-    return loans;
+    return this.loans.listOverdue();
   }
 
   async getBorrowerStatus(borrowerId: number) {
-    const borrower = await this.prisma.borrower.findUnique({
-      where: { id: borrowerId },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        maxBooks: true,
-        loans: {
-          where: { returnDate: null },
-          select: {
-            id: true,
-            book: { select: { title: true, author: true } },
-            borrowDate: true,
-            dueDate: true,
-            isOverdue: true,
-          },
-          orderBy: { dueDate: "asc" },
-        },
-      },
-    });
+    const borrower = await this.borrowers.findDetailedById(borrowerId);
 
     if (!borrower) {
       throw new Error("Borrower not found");
@@ -213,15 +144,7 @@ export default class BorrowingService {
 
   async updateOverdueStatus() {
     // Update overdue status for all active loans
-    const updatedLoans = await this.prisma.loan.updateMany({
-      where: {
-        returnDate: null,
-        dueDate: { lt: new Date() },
-        isOverdue: false,
-      },
-      data: { isOverdue: true },
-    });
-
-    return { updatedLoans: updatedLoans.count };
+    const result = await this.loans.markAllOverdue();
+    return { updatedLoans: result.count };
   }
 }

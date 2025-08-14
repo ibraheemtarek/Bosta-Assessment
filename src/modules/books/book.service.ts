@@ -1,9 +1,12 @@
 // Business logic for books (CRUD and search) using Prisma.
-import { PrismaClient } from "@prisma/client";
 import { Book as BookModel } from "@prisma/client";
+import { BookRepository, LoanRepository } from "../../repositories";
 
 export default class BookService {
-  constructor(private prisma: PrismaClient) {}
+  constructor(
+    private bookRepo: BookRepository,
+    private loanRepo: LoanRepository
+  ) {}
 
   async createBook(
     data: Omit<BookModel, "id" | "createdAt" | "updatedAt" | "loans">
@@ -13,7 +16,7 @@ export default class BookService {
       throw new Error("Available quantity cannot exceed total quantity");
     }
 
-    const book = await this.prisma.book.create({ data });
+    const book = await this.bookRepo.create(data);
     return book;
   }
 
@@ -23,7 +26,7 @@ export default class BookService {
       data.totalQuantity !== undefined ||
       data.availableQuantity !== undefined
     ) {
-      const currentBook = await this.prisma.book.findUnique({ where: { id } });
+      const currentBook = await this.bookRepo.findById(id);
       if (!currentBook) {
         throw new Error("Book not found");
       }
@@ -42,34 +45,28 @@ export default class BookService {
       }
     }
 
-    const book = await this.prisma.book.update({ where: { id }, data });
+    const book = await this.bookRepo.update(id, data);
     return book;
   }
 
   async deleteBook(id: number) {
     // Check if book has active loans
-    const activeLoans = await this.prisma.loan.count({
-      where: { bookId: id, returnDate: null },
+    // still use prisma directly or introduce LoanRepository (we have it)
+    const activeLoans = await this.loanRepo.count({
+      bookId: id,
+      returnDate: null,
     });
 
     if (activeLoans > 0) {
       throw new Error(`Cannot delete book with ${activeLoans} active loan(s)`);
     }
 
-    const book = await this.prisma.book.delete({ where: { id } });
+    const book = await this.bookRepo.delete(id);
     return book;
   }
 
   async getBook(id: number) {
-    const book = await this.prisma.book.findUnique({
-      where: { id },
-      include: {
-        loans: {
-          where: { returnDate: null },
-          include: { borrower: true },
-        },
-      },
-    });
+    const book = await this.bookRepo.findDetailedById(id);
 
     if (!book) {
       throw new Error("Book not found");
@@ -80,16 +77,8 @@ export default class BookService {
 
   async listBooks(page: number, limit: number) {
     const [books, total] = await Promise.all([
-      this.prisma.book.findMany({
-        skip: (page - 1) * limit,
-        take: limit,
-        include: {
-          _count: {
-            select: { loans: { where: { returnDate: null } } },
-          },
-        },
-      }),
-      this.prisma.book.count(),
+      this.bookRepo.listWithCounts((page - 1) * limit, limit),
+      this.bookRepo.count(),
     ]);
 
     return {
@@ -104,31 +93,8 @@ export default class BookService {
 
   async searchBooks(query: string, page: number, limit: number) {
     const [books, total] = await Promise.all([
-      this.prisma.book.findMany({
-        where: {
-          OR: [
-            { title: { contains: query, mode: "insensitive" } },
-            { author: { contains: query, mode: "insensitive" } },
-            { isbn: { contains: query, mode: "insensitive" } },
-          ],
-        },
-        skip: (page - 1) * limit,
-        take: limit,
-        include: {
-          _count: {
-            select: { loans: { where: { returnDate: null } } },
-          },
-        },
-      }),
-      this.prisma.book.count({
-        where: {
-          OR: [
-            { title: { contains: query, mode: "insensitive" } },
-            { author: { contains: query, mode: "insensitive" } },
-            { isbn: { contains: query, mode: "insensitive" } },
-          ],
-        },
-      }),
+      this.bookRepo.search(query, (page - 1) * limit, limit),
+      this.bookRepo.countSearch(query),
     ]);
 
     return {
@@ -143,13 +109,8 @@ export default class BookService {
 
   async getAvailableBooks(page: number = 1, limit: number = 10) {
     const [books, total] = await Promise.all([
-      this.prisma.book.findMany({
-        where: { availableQuantity: { gt: 0 } },
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: { title: "asc" },
-      }),
-      this.prisma.book.count({ where: { availableQuantity: { gt: 0 } } }),
+      this.bookRepo.listAvailable((page - 1) * limit, limit),
+      this.bookRepo.countAvailable(),
     ]);
 
     return {
@@ -163,24 +124,7 @@ export default class BookService {
   }
 
   async getBookAvailability(id: number) {
-    const book = await this.prisma.book.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        title: true,
-        totalQuantity: true,
-        availableQuantity: true,
-        loans: {
-          where: { returnDate: null },
-          select: {
-            id: true,
-            borrower: { select: { name: true, email: true } },
-            borrowDate: true,
-            dueDate: true,
-          },
-        },
-      },
-    });
+    const book = await this.bookRepo.findDetailedById(id);
 
     if (!book) {
       throw new Error("Book not found");

@@ -2,7 +2,7 @@
 import BookController from "./book.controller";
 import BookService from "./book.service";
 import { Request, Response } from "express";
-import { prisma } from "../../shared/database";
+import { BookRepository, LoanRepository } from "../../repositories";
 
 jest.mock("./book.service");
 
@@ -13,9 +13,10 @@ describe("BookController", () => {
   let res: Partial<Response>;
 
   beforeEach(() => {
-    mockService = new BookService(prisma) as jest.Mocked<
-      InstanceType<typeof BookService>
-    >;
+    mockService = new BookService(
+      new BookRepository(),
+      new LoanRepository()
+    ) as jest.Mocked<InstanceType<typeof BookService>>;
     controller = new BookController(mockService);
     (controller as any).service = mockService;
 
@@ -277,10 +278,15 @@ describe("BookController", () => {
       const bookAvailability = {
         id: 1,
         title: "Test Book",
+        author: "Author",
+        isbn: "123",
         totalQuantity: 5,
         availableQuantity: 3,
+        shelf: "A1",
+        createdAt: new Date(),
+        updatedAt: new Date(),
         loans: [],
-      };
+      } as any;
       mockService.getBookAvailability.mockResolvedValue(bookAvailability);
       req.params = { id: "1" };
 

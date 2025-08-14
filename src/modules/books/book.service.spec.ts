@@ -1,25 +1,25 @@
 // Unit tests for BookService with mocked Prisma client calls.
 import BookService from "./book.service";
-import { prisma } from "../../shared/database";
+import { book, loan } from "../../shared/database";
+import { BookRepository, LoanRepository } from "../../repositories";
 
 jest.mock("../../shared/database", () => ({
-  prisma: {
-    book: {
-      create: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-      findUnique: jest.fn(),
-      findMany: jest.fn(),
-      count: jest.fn(),
-    },
-    loan: {
-      count: jest.fn(),
-    },
+  book: {
+    create: jest.fn(),
+    update: jest.fn(),
+    delete: jest.fn(),
+    findUnique: jest.fn(),
+    findMany: jest.fn(),
+    count: jest.fn(),
+  },
+  loan: {
+    count: jest.fn(),
+    findMany: jest.fn(),
   },
 }));
 
 describe("BookService", () => {
-  const service = new BookService(prisma);
+  const service = new BookService(new BookRepository(), new LoanRepository());
 
   afterEach(() => jest.clearAllMocks());
 
@@ -34,13 +34,13 @@ describe("BookService", () => {
         shelf: "A1",
       };
 
-      (prisma.book.create as jest.Mock).mockResolvedValue({
+      (book.create as jest.Mock).mockResolvedValue({
         id: 1,
         ...bookData,
       });
       const result = await service.createBook(bookData);
 
-      expect(prisma.book.create).toHaveBeenCalledWith({ data: bookData });
+      expect(book.create).toHaveBeenCalledWith({ data: bookData });
       expect(result).toEqual({ id: 1, ...bookData });
     });
 
@@ -57,21 +57,21 @@ describe("BookService", () => {
       await expect(service.createBook(bookData)).rejects.toThrow(
         "Available quantity cannot exceed total quantity"
       );
-      expect(prisma.book.create).not.toHaveBeenCalled();
+      expect(book.create).not.toHaveBeenCalled();
     });
   });
 
   describe("updateBook", () => {
     it("should call prisma.book.update with valid data", async () => {
       const updateData = { title: "Updated Book" };
-      (prisma.book.update as jest.Mock).mockResolvedValue({
+      (book.update as jest.Mock).mockResolvedValue({
         id: 1,
         ...updateData,
       });
 
       const result = await service.updateBook(1, updateData);
 
-      expect(prisma.book.update).toHaveBeenCalledWith({
+      expect(book.update).toHaveBeenCalledWith({
         where: { id: 1 },
         data: updateData,
       });
@@ -85,8 +85,8 @@ describe("BookService", () => {
         availableQuantity: 3,
       };
 
-      (prisma.book.findUnique as jest.Mock).mockResolvedValue(currentBook);
-      (prisma.book.update as jest.Mock).mockResolvedValue({
+      (book.findUnique as jest.Mock).mockResolvedValue(currentBook);
+      (book.update as jest.Mock).mockResolvedValue({
         ...currentBook,
         totalQuantity: 4,
       });
@@ -109,7 +109,7 @@ describe("BookService", () => {
         availableQuantity: 3,
       };
 
-      (prisma.book.findUnique as jest.Mock).mockResolvedValue(currentBook);
+      (book.findUnique as jest.Mock).mockResolvedValue(currentBook);
 
       await expect(
         service.updateBook(1, { availableQuantity: -1 })
@@ -119,36 +119,36 @@ describe("BookService", () => {
 
   describe("deleteBook", () => {
     it("should call prisma.book.delete when no active loans", async () => {
-      (prisma.loan.count as jest.Mock).mockResolvedValue(0);
-      (prisma.book.delete as jest.Mock).mockResolvedValue({ id: 1 });
+      (loan.count as jest.Mock).mockResolvedValue(0);
+      (book.delete as jest.Mock).mockResolvedValue({ id: 1 });
 
       const result = await service.deleteBook(1);
 
-      expect(prisma.loan.count).toHaveBeenCalledWith({
+      expect(loan.count).toHaveBeenCalledWith({
         where: { bookId: 1, returnDate: null },
       });
-      expect(prisma.book.delete).toHaveBeenCalledWith({ where: { id: 1 } });
+      expect(book.delete).toHaveBeenCalledWith({ where: { id: 1 } });
       expect(result).toEqual({ id: 1 });
     });
 
     it("should throw error when book has active loans", async () => {
-      (prisma.loan.count as jest.Mock).mockResolvedValue(2);
+      (loan.count as jest.Mock).mockResolvedValue(2);
 
       await expect(service.deleteBook(1)).rejects.toThrow(
         "Cannot delete book with 2 active loan(s)"
       );
-      expect(prisma.book.delete).not.toHaveBeenCalled();
+      expect(book.delete).not.toHaveBeenCalled();
     });
   });
 
   describe("getBook", () => {
     it("should call prisma.book.findUnique with includes", async () => {
       const bookData = { id: 1, title: "Test Book" };
-      (prisma.book.findUnique as jest.Mock).mockResolvedValue(bookData);
+      (book.findUnique as jest.Mock).mockResolvedValue(bookData);
 
       const result = await service.getBook(1);
 
-      expect(prisma.book.findUnique).toHaveBeenCalledWith({
+      expect(book.findUnique).toHaveBeenCalledWith({
         where: { id: 1 },
         include: {
           loans: {
@@ -161,7 +161,7 @@ describe("BookService", () => {
     });
 
     it("should throw error when book not found", async () => {
-      (prisma.book.findUnique as jest.Mock).mockResolvedValue(null);
+      (book.findUnique as jest.Mock).mockResolvedValue(null);
 
       await expect(service.getBook(1)).rejects.toThrow("Book not found");
     });
@@ -169,12 +169,12 @@ describe("BookService", () => {
 
   describe("listBooks", () => {
     it("should return paginated result with loan counts", async () => {
-      (prisma.book.findMany as jest.Mock).mockResolvedValue([]);
-      (prisma.book.count as jest.Mock).mockResolvedValue(0);
+      (book.findMany as jest.Mock).mockResolvedValue([]);
+      (book.count as jest.Mock).mockResolvedValue(0);
 
       const result = await service.listBooks(1, 10);
 
-      expect(prisma.book.findMany).toHaveBeenCalledWith({
+      expect(book.findMany).toHaveBeenCalledWith({
         skip: 0,
         take: 10,
         include: {
@@ -183,7 +183,7 @@ describe("BookService", () => {
           },
         },
       });
-      expect(prisma.book.count).toHaveBeenCalled();
+      expect(book.count).toHaveBeenCalled();
       expect(result).toEqual({
         books: [],
         meta: { total: 0, page: 1, lastPage: 0 },
@@ -191,12 +191,12 @@ describe("BookService", () => {
     });
 
     it("should handle pagination correctly", async () => {
-      (prisma.book.findMany as jest.Mock).mockResolvedValue([]);
-      (prisma.book.count as jest.Mock).mockResolvedValue(25);
+      (book.findMany as jest.Mock).mockResolvedValue([]);
+      (book.count as jest.Mock).mockResolvedValue(25);
 
       const result = await service.listBooks(3, 10);
 
-      expect(prisma.book.findMany).toHaveBeenCalledWith({
+      expect(book.findMany).toHaveBeenCalledWith({
         skip: 20, // (3-1) * 10
         take: 10,
         include: {
@@ -211,12 +211,12 @@ describe("BookService", () => {
 
   describe("searchBooks", () => {
     it("should return filtered paginated result", async () => {
-      (prisma.book.findMany as jest.Mock).mockResolvedValue([]);
-      (prisma.book.count as jest.Mock).mockResolvedValue(0);
+      (book.findMany as jest.Mock).mockResolvedValue([]);
+      (book.count as jest.Mock).mockResolvedValue(0);
 
       const result = await service.searchBooks("test", 1, 10);
 
-      expect(prisma.book.findMany).toHaveBeenCalledWith({
+      expect(book.findMany).toHaveBeenCalledWith({
         where: {
           OR: [
             { title: { contains: "test", mode: "insensitive" } },
@@ -238,18 +238,18 @@ describe("BookService", () => {
 
   describe("getAvailableBooks", () => {
     it("should return only available books with pagination", async () => {
-      (prisma.book.findMany as jest.Mock).mockResolvedValue([]);
-      (prisma.book.count as jest.Mock).mockResolvedValue(0);
+      (book.findMany as jest.Mock).mockResolvedValue([]);
+      (book.count as jest.Mock).mockResolvedValue(0);
 
       const result = await service.getAvailableBooks(1, 10);
 
-      expect(prisma.book.findMany).toHaveBeenCalledWith({
+      expect(book.findMany).toHaveBeenCalledWith({
         where: { availableQuantity: { gt: 0 } },
         skip: 0,
         take: 10,
         orderBy: { title: "asc" },
       });
-      expect(prisma.book.count).toHaveBeenCalledWith({
+      expect(book.count).toHaveBeenCalledWith({
         where: { availableQuantity: { gt: 0 } },
       });
       expect(result).toEqual({
@@ -259,12 +259,12 @@ describe("BookService", () => {
     });
 
     it("should use default pagination values", async () => {
-      (prisma.book.findMany as jest.Mock).mockResolvedValue([]);
-      (prisma.book.count as jest.Mock).mockResolvedValue(0);
+      (book.findMany as jest.Mock).mockResolvedValue([]);
+      (book.count as jest.Mock).mockResolvedValue(0);
 
       const result = await service.getAvailableBooks();
 
-      expect(prisma.book.findMany).toHaveBeenCalledWith({
+      expect(book.findMany).toHaveBeenCalledWith({
         where: { availableQuantity: { gt: 0 } },
         skip: 0,
         take: 10,
@@ -287,25 +287,16 @@ describe("BookService", () => {
         loans: [],
       };
 
-      (prisma.book.findUnique as jest.Mock).mockResolvedValue(availabilityData);
+      (book.findUnique as jest.Mock).mockResolvedValue(availabilityData);
 
       const result = await service.getBookAvailability(1);
 
-      expect(prisma.book.findUnique).toHaveBeenCalledWith({
+      expect(book.findUnique).toHaveBeenCalledWith({
         where: { id: 1 },
-        select: {
-          id: true,
-          title: true,
-          totalQuantity: true,
-          availableQuantity: true,
+        include: {
           loans: {
             where: { returnDate: null },
-            select: {
-              id: true,
-              borrower: { select: { name: true, email: true } },
-              borrowDate: true,
-              dueDate: true,
-            },
+            include: { borrower: true },
           },
         },
       });
@@ -313,7 +304,7 @@ describe("BookService", () => {
     });
 
     it("should throw error when book not found", async () => {
-      (prisma.book.findUnique as jest.Mock).mockResolvedValue(null);
+      (book.findUnique as jest.Mock).mockResolvedValue(null);
 
       await expect(service.getBookAvailability(1)).rejects.toThrow(
         "Book not found"

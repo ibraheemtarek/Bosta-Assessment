@@ -2,10 +2,10 @@
 import { Router } from "express";
 import BorrowingController from "./borrowing.controller";
 import BorrowingService from "./borrowing.service";
-import { prisma } from "../../shared/database";
+import { borrowingService } from "../../shared/container";
 
 const router = Router();
-const service = new BorrowingService(prisma);
+const service = borrowingService as BorrowingService;
 const controller = new BorrowingController(service);
 
 router.post("/borrow", controller.borrowBook.bind(controller));
